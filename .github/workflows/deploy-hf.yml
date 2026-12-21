@@ -22,18 +22,33 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check Hugging Face token
+        id: hf-token
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::HF_TOKEN is not configured; skipping Hugging Face deployment. Add a Hugging Face write token as a repository secret named HF_TOKEN to enable deployments."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.hf-token.outputs.available == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install huggingface_hub
+        if: steps.hf-token.outputs.available == 'true'
         run: pip install --no-cache-dir huggingface_hub
 
       - name: Deploy Space via HfApi
+        if: steps.hf-token.outputs.available == 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GITHUB_SHA: ${{ github.sha }}
@@ -45,12 +60,7 @@ jobs:
 
           token = os.environ.get("HF_TOKEN")
           if not token:
-              print(
-                  "::error::HF_TOKEN secret is not set. "
-                  "Add a Hugging Face write token as a repository secret named HF_TOKEN "
-                  "(Settings -> Secrets and variables -> Actions).",
-                  file=sys.stderr,
-              )
+              print("::error::HF_TOKEN became unavailable after the token check.", file=sys.stderr)
               sys.exit(1)
 
           sha = os.environ.get("GITHUB_SHA", "unknown")[:7]
