@@ -417,6 +417,8 @@ voice-detection-ai/
 
 The backend is deployed as a Docker Space on Hugging Face. The `Dockerfile` is pre-configured for the HF Spaces environment (port `7860`).
 
+The GitHub Actions workflow automatically deploys changes on `main` to `Srv99x/voice-detector-live`. Add a Hugging Face write token as the repository Actions secret `HF_TOKEN` (Settings → Secrets and variables → Actions) to enable deployments. If it is not configured, the workflow reports a warning and skips deployment.
+
 To deploy your own fork:
 1. Create a new Space on [huggingface.co/spaces](https://huggingface.co/spaces)
 2. Set Space SDK to **Docker**
