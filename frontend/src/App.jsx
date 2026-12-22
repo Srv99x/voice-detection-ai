@@ -65,8 +65,16 @@ const API_KEY = import.meta.env.VITE_API_KEY || 'HACKATHON_SECRET_KEY_123';
 
 const STORAGE_KEY = 'voiceguard_stats';
 function loadStats() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || { total: 0, ai: 0, human: 0 }; }
-  catch { return { total: 0, ai: 0, human: 0 }; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return {
+      total: parsed?.total || 0,
+      ai: parsed?.ai || 0,
+      human: parsed?.human || 0,
+      uncertain: parsed?.uncertain || 0,
+    };
+  }
+  catch { return { total: 0, ai: 0, human: 0, uncertain: 0 }; }
 }
 function saveStats(s) { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); }
 
@@ -145,17 +153,33 @@ export default function App() {
       }
 
       const data = await resp.json();
+      const confidencePct = Math.round((data.confidence_score || 0) * 100);
+      const aiProbPct = typeof data.ai_probability === 'number'
+        ? Math.round(data.ai_probability * 1000) / 10
+        : (data.is_ai_generated
+          ? Math.round((data.confidence_score || 0) * 1000) / 10
+          : Math.round((1 - (data.confidence_score || 0)) * 1000) / 10);
+      const humanProbPct = typeof data.human_probability === 'number'
+        ? Math.round(data.human_probability * 1000) / 10
+        : Math.round((100 - aiProbPct) * 10) / 10;
+      const verdict = data.verdict || (
+        aiProbPct >= 40 && aiProbPct <= 60 ? 'uncertain' : (data.is_ai_generated ? 'ai' : 'human')
+      );
       const newResult = {
+        verdict,
         isAi: data.is_ai_generated,
-        confidence: Math.round((data.confidence_score || 0) * 100),
+        confidence: confidencePct,
+        aiProb: aiProbPct,
+        humanProb: humanProbPct,
         message: data.message || '',
       };
       setResult(newResult);
 
       const newStats = {
         total: stats.total + 1,
-        ai: stats.ai + (newResult.isAi ? 1 : 0),
-        human: stats.human + (!newResult.isAi ? 1 : 0),
+        ai: stats.ai + (verdict === 'ai' ? 1 : 0),
+        human: stats.human + (verdict === 'human' ? 1 : 0),
+        uncertain: (stats.uncertain || 0) + (verdict === 'uncertain' ? 1 : 0),
       };
       setStats(newStats);
       saveStats(newStats);
@@ -183,6 +207,7 @@ export default function App() {
             { label: 'Analyses Run', val: stats.total, color: 'var(--cyan)' },
             { label: 'AI Detected', val: stats.ai, color: 'var(--red)' },
             { label: 'Human Verified', val: stats.human, color: 'var(--green)' },
+            { label: 'Uncertain', val: stats.uncertain || 0, color: 'var(--amber)' },
           ].map(({ label, val, color }) => (
             <div key={label} className="stat-card glass">
               <span className="stat-value" style={{ color }}>{val}</span>
@@ -254,30 +279,54 @@ export default function App() {
 
         {/* RESULTS */}
         {result && (
-          <div className={`result-panel glass ${result.isAi ? 'ai' : 'human'}`}>
-            <div className="panel-title">{result.isAi ? 'Threat Assessment' : 'Authenticity Report'}</div>
+          <div className={`result-panel glass ${result.verdict}`}>
+            <div className="panel-title">
+              {result.verdict === 'ai'
+                ? 'Threat Assessment'
+                : result.verdict === 'uncertain'
+                  ? 'Inconclusive Scan'
+                  : 'Authenticity Report'}
+            </div>
             <div className="result-header">
-              <span className="result-icon">{result.isAi ? '🚨' : '🛡'}</span>
-              <p className="result-verdict">{result.isAi ? 'SYNTHETIC VOICE DETECTED' : 'AUTHENTIC HUMAN VOICE'}</p>
+              <span className="result-icon">
+                {result.verdict === 'ai' ? '🚨' : result.verdict === 'uncertain' ? '⚠️' : '🛡'}
+              </span>
+              <p className="result-verdict">
+                {result.verdict === 'ai'
+                  ? 'SYNTHETIC VOICE DETECTED'
+                  : result.verdict === 'uncertain'
+                    ? 'UNCERTAIN — BORDERLINE SIGNAL'
+                    : 'AUTHENTIC HUMAN VOICE'}
+              </p>
             </div>
 
             <div className="confidence-section">
               <ConfidenceRing percent={result.confidence} isAi={result.isAi} />
               <div className="confidence-details">
-                <p className="detail-label">AI Probability</p>
-                <div className="detail-bar-track">
-                  <div className="detail-bar-fill" style={{ width: `${result.isAi ? result.confidence : 100 - result.confidence}%` }} />
+                <div className="detail-label-row">
+                  <span className="detail-label">AI Probability</span>
+                  <span className="detail-percent">{result.aiProb.toFixed(1)}%</span>
                 </div>
-                <p className="detail-label">Confidence Level</p>
                 <div className="detail-bar-track">
-                  <div className="detail-bar-fill" style={{ width: `${result.confidence}%` }} />
+                  <div className="detail-bar-fill ai-bar" style={{ width: `${result.aiProb}%` }} />
+                </div>
+                <div className="detail-label-row">
+                  <span className="detail-label">Human Probability</span>
+                  <span className="detail-percent">{result.humanProb.toFixed(1)}%</span>
+                </div>
+                <div className="detail-bar-track">
+                  <div className="detail-bar-fill human-bar" style={{ width: `${result.humanProb}%` }} />
                 </div>
               </div>
             </div>
 
             <div className="result-message">» {result.message}</div>
             <div className="result-footer-tag">
-              {result.isAi ? '⚠ DEEPFAKE SIGNATURES IDENTIFIED' : '✓ BIOMETRIC AUTHENTICITY CONFIRMED'}
+              {result.verdict === 'ai'
+                ? '⚠ DEEPFAKE SIGNATURES IDENTIFIED'
+                : result.verdict === 'uncertain'
+                  ? '⚠ PROBABILITIES NEAR 50/50 — MANUAL REVIEW ADVISED'
+                  : '✓ BIOMETRIC AUTHENTICITY CONFIRMED'}
             </div>
           </div>
         )}

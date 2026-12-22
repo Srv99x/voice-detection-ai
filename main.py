@@ -91,10 +91,16 @@ class AudioDetectionRequest(BaseModel):
     audioBase64: Optional[str] = None
     audioFormat: Optional[str] = None
 
+UNCERTAIN_LOW = 0.40
+UNCERTAIN_HIGH = 0.60
+
 class AudioDetectionResponse(BaseModel):
     is_ai_generated: bool
     confidence_score: float
     message: str
+    verdict: Optional[str] = None
+    ai_probability: Optional[float] = None
+    human_probability: Optional[float] = None
 
 # --- 3. AUTHENTICATION HELPER ---
 def verify_api_key(authorization: Optional[str] = Header(None), x_api_key: Optional[str] = Header(None)) -> bool:
@@ -228,28 +234,45 @@ async def detect_audio(
         ai_score = float(probs[1])
         
         # --- STEP 10: DECISION LOGIC ---
-        # Use balanced 0.5 threshold - standard for binary classifiers
-        # whichever class has the higher probability wins
+        # Probabilities within [UNCERTAIN_LOW, UNCERTAIN_HIGH] are flagged as uncertain
+        # while still preserving the boolean is_ai_generated field for backwards compatibility.
         if np.isnan(human_score) or np.isnan(ai_score):
             is_ai = True
             confidence = 0.95
+            verdict = "ai"
+            ai_prob_out = 0.95
+            human_prob_out = 0.05
             message = "Invalid signal structure detected. Classified as synthetic."
-        elif ai_score >= human_score:
-            # AI score is equal or higher → classify as AI generated
+        elif UNCERTAIN_LOW <= ai_score <= UNCERTAIN_HIGH:
+            is_ai = ai_score >= human_score
+            confidence = max(ai_score, human_score)
+            verdict = "uncertain"
+            ai_prob_out = round(ai_score, 4)
+            human_prob_out = round(human_score, 4)
+            message = "Borderline signal detected — probabilities are too close to call reliably. Treat as inconclusive."
+        elif ai_score > UNCERTAIN_HIGH:
             is_ai = True
             confidence = ai_score
+            verdict = "ai"
+            ai_prob_out = round(ai_score, 4)
+            human_prob_out = round(human_score, 4)
             message = "Synthetic spectral patterns detected. AI-generated voice signature found."
         else:
-            # human_score is strictly higher → classify as human
             is_ai = False
             confidence = human_score
+            verdict = "human"
+            ai_prob_out = round(ai_score, 4)
+            human_prob_out = round(human_score, 4)
             message = "Authentic vocal micro-tremors and breathing patterns verified."
 
         # --- STEP 11: RETURN RESPONSE ---
         return AudioDetectionResponse(
             is_ai_generated=is_ai,
             confidence_score=round(confidence, 4),
-            message=message
+            message=message,
+            verdict=verdict,
+            ai_probability=ai_prob_out,
+            human_probability=human_prob_out,
         )
 
     except HTTPException:
